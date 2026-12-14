@@ -7,8 +7,9 @@ permissions:
   contents: read
 jobs:
   cinnamon:
+    if: github.event.repository.private == false
     runs-on: ubuntu-26.04
-    timeout-minutes: 12
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -18,8 +19,13 @@ jobs:
           persist-credentials: false
       - name: Install Cinnamon and virtual display
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cinnamon xvfb xauth x11-utils xdotool imagemagick dbus-x11 python3-gi libgl1-mesa-dri gir1.2-soup-3.0 fonts-dejavu-core
+          # Use the official archive directly instead of the slow Azure mirror list.
+          for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+            [ -f "$source" ] || continue
+            sudo sed -i -E 's|mirror\+file:/etc/apt/apt-mirrors\.txt|https://archive.ubuntu.com/ubuntu|g; s|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$source"
+          done
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends cinnamon xvfb xauth x11-utils xdotool imagemagick dbus-x11 python3-gi libgl1-mesa-dri gir1.2-soup-3.0 fonts-dejavu-core
           cinnamon --version
       - name: Run graphical test
         run: |
@@ -27,11 +33,18 @@ jobs:
           export EVIDENCE="$GITHUB_WORKSPACE/test-evidence"
           export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Cinnamon
           xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX +render -noreset" dbus-run-session -- bash .github/weather-cinnamon-test.sh
-      - name: Upload screenshots and logs
+      - name: Record evidence in free job logs
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: weather-cinnamon-evidence
-          path: test-evidence/
-          if-no-files-found: warn
-          retention-days: 7
+        run: |
+          # Avoid artifact/cache storage billing; retain only the ordinary job log.
+          for file in test-evidence/geometry.json test-evidence/test.log test-evidence/cinnamon.log; do
+            [ -f "$file" ] || continue
+            echo "=== ${file} ==="
+            tail -n 300 "$file"
+          done
+          for file in test-evidence/*.png; do
+            [ -f "$file" ] || continue
+            echo "SCREENSHOT_BEGIN $(basename "$file")"
+            base64 -w 512 "$file"
+            echo "SCREENSHOT_END"
+          done
