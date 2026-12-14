@@ -1,0 +1,37 @@
+name: Weather Cinnamon visual test
+on:
+  push:
+    branches: [ci/weather-8965-cinnamon]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cinnamon:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            weather@mockturtl
+            .github
+          persist-credentials: false
+      - name: Install Cinnamon and virtual display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cinnamon xvfb xauth x11-utils xdotool imagemagick dbus-x11 python3-gi libgl1-mesa-dri gir1.2-soup-3.0 fonts-dejavu-core
+          cinnamon --version
+      - name: Run graphical test
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/test-evidence"
+          export EVIDENCE="$GITHUB_WORKSPACE/test-evidence"
+          export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Cinnamon
+          xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX +render -noreset" dbus-run-session -- bash .github/weather-cinnamon-test.sh
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weather-cinnamon-evidence
+          path: test-evidence/
+          if-no-files-found: warn
+          retention-days: 7
