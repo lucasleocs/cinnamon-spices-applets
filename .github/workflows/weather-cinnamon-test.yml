@@ -33,18 +33,35 @@ jobs:
           export EVIDENCE="$GITHUB_WORKSPACE/test-evidence"
           export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Cinnamon
           xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX +render -noreset" dbus-run-session -- bash .github/weather-cinnamon-test.sh
+      - name: Run upstream comparison on the same runner
+        run: |
+          # Use the exact upstream parent of the tested candidate, not a moving branch.
+          upstream=5c2421afb38eb4ea9529c730d61f60295115d55b
+          git fetch --no-tags --depth=1 origin "$upstream"
+          git restore --source="$upstream" --worktree -- weather@mockturtl/files/weather@mockturtl
+          export EVIDENCE="$GITHUB_WORKSPACE/test-evidence/upstream"
+          mkdir -p "$EVIDENCE"
+          export WEATHER_TEST_VARIANT=upstream
+          export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Cinnamon
+          xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX +render -noreset" dbus-run-session -- bash .github/weather-cinnamon-test.sh
       - name: Record evidence in free job logs
         if: always()
         run: |
           # Avoid artifact/cache storage billing; retain only the ordinary job log.
-          for file in test-evidence/geometry.json test-evidence/test.log test-evidence/cinnamon.log; do
-            [ -f "$file" ] || continue
-            echo "=== ${file} ==="
-            tail -n 300 "$file"
-          done
-          for file in test-evidence/*.png; do
-            [ -f "$file" ] || continue
-            echo "SCREENSHOT_BEGIN $(basename "$file")"
-            base64 -w 512 "$file"
-            echo "SCREENSHOT_END"
+          for dir in test-evidence test-evidence/upstream; do
+            [ -d "$dir" ] || continue
+            if [ -f "$dir/cinnamon.log" ]; then
+              echo "ALLOCATION_WARNINGS $dir $(grep -c 'tried to allocate a size' "$dir/cinnamon.log" || true)"
+            fi
+            for file in "$dir/geometry.json" "$dir/test.log" "$dir/cinnamon.log"; do
+              [ -f "$file" ] || continue
+              echo "=== ${file} ==="
+              tail -n 300 "$file"
+            done
+            for file in "$dir"/*.png; do
+              [ -f "$file" ] || continue
+              echo "SCREENSHOT_BEGIN $file"
+              base64 -w 512 "$file"
+              echo "SCREENSHOT_END"
+            done
           done

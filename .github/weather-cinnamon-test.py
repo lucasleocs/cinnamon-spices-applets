@@ -2,6 +2,7 @@ import json, os, pathlib, subprocess, time
 from gi.repository import Gio, GLib
 
 out = pathlib.Path(os.environ["EVIDENCE"])
+candidate = os.environ.get("WEATHER_TEST_VARIANT", "candidate") == "candidate"
 app = 'imports.ui.appletManager.get_object_for_instance("42")'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 def ev(code):
@@ -41,20 +42,25 @@ try:
     assert wait_for(f"!!({app} && {app}.ui && {app}.ui.Bar)", 60), "Applet did not load"
     print("Applet loaded", flush=True)
     live = wait_for(f"!!{app}.CurrentData", 35)
+    assert live, "Live provider data unavailable; comparison would be inconclusive"
     print("Live provider data:", live, flush=True)
     # Stop background refresh so only the selected indicator state changes.
     call("a.loop.Stop(); return true;")
-    wait_for(f"!{app}.loop.runningRefresh", 35)
-    if not live:
-        call('b._timestamp.label = "As of 12:00"; b.providerCreditButton.actor.label = "Powered by Open-Meteo"; b.hourlyButton.actor.show(); return true;')
+    assert wait_for(f"!{app}.loop.runningRefresh", 35), "Refresh did not settle"
     call("a.ui.menu.open(false); return true;")
     time.sleep(2)
     baseline = None
     report = {"liveWeather": live, "states": {}}
-    for name, action, opacity in [
+    states = [
         ("success", "a.ui.ShowRefreshResult(true)", [255,0,0]),
         ("progress", "a.ui.ShowRefreshProgress()", [0,255,0]),
-        ("error", "a.ui.ShowRefreshResult(false)", [0,0,255])]:
+        ("error", "a.ui.ShowRefreshResult(false)", [0,0,255])
+    ] if candidate else [
+        ("idle", "a.ui.HideRefreshIcon()", []),
+        ("progress", "a.ui.ShowRefreshIcon()", []),
+        ("idle-again", "a.ui.HideRefreshIcon()", [])
+    ]
+    for name, action, opacity in states:
         call(action+"; return true;")
         time.sleep(1)
         m = measure()
@@ -63,15 +69,21 @@ try:
         screenshot(name)
         (out/"geometry.json").write_text(json.dumps(report, indent=2))
         assert m["childCount"] == 4
-        assert m["opacity"] == opacity and all(m["visible"])
         assert m["arrowVisible"] and m["arrow"][2] > 0 and m["popup"][2] > 0
-        assert m["slot"][2] > 0 and m["slot"][3] > 0
-        geometry = {k:m[k] for k in ("popup","bar","arrow","credit","slot")}
-        if baseline is None: baseline=geometry
-        else: assert geometry == baseline, (name, baseline, geometry)
-    call("b.Rebuild(a.config); if (a.CurrentData) b.Display(a.CurrentData,a.config,a.Provider,true); else { b._timestamp.label='As of 12:00'; b.providerCreditButton.actor.label='Powered by Open-Meteo'; b.hourlyButton.actor.show(); } return true;")
+        if candidate:
+            assert m["opacity"] == opacity and all(m["visible"])
+            assert m["slot"][2] > 0 and m["slot"][3] > 0
+            geometry = {k:m[k] for k in ("popup","bar","arrow","credit","slot")}
+            if baseline is None: baseline=geometry
+            else: assert geometry == baseline, (name, baseline, geometry)
+    call("b.Rebuild(a.config); b.Display(a.CurrentData,a.Provider,a.config,true); return true;")
     time.sleep(1)
-    assert measure()["opacity"] == [0,0,255], "Rebuild lost indicator state"
+    credit = call("return b.providerCreditButton.actor.label;")
+    assert credit and "undefined" not in credit and "Open-Meteo" in credit, credit
+    report["rebuiltCredit"] = credit
+    (out/"geometry.json").write_text(json.dumps(report, indent=2))
+    if candidate:
+        assert measure()["opacity"] == [0,0,255], "Rebuild lost indicator state"
     screenshot("rebuilt")
     if live:
         call("void a.ui.ToggleHourlyWeather(); return true;")
@@ -81,7 +93,7 @@ try:
         call("void a.ui.ToggleHourlyWeather(); return true;")
         time.sleep(2)
         assert not call("return a.ui.HourlyWeather.Toggled;"), "Hourly toggle did not collapse"
-    print("PASS: actual Cinnamon popup geometry unchanged across refresh states; rebuild preserves status.", flush=True)
+    print("PASS: candidate geometry unchanged; rebuild preserves status." if candidate else "PASS: upstream comparison captured.", flush=True)
 finally:
     try: screenshot("final")
     except Exception: pass
