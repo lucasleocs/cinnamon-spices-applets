@@ -27,6 +27,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends cinnamon xvfb xauth x11-utils xdotool imagemagick dbus-x11 python3-gi libgl1-mesa-dri gir1.2-soup-3.0 fonts-dejavu-core
           cinnamon --version
+          echo "WEATHER_FIXTURE_DATE=$(date -u +%Y-%m-%dT12:00:00Z)" >> "$GITHUB_ENV"
       - name: Run graphical test
         run: |
           mkdir -p "$GITHUB_WORKSPACE/test-evidence"
@@ -44,6 +45,23 @@ jobs:
           export WEATHER_TEST_VARIANT=upstream
           export LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=X-Cinnamon
           xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX +render -noreset" dbus-run-session -- bash .github/weather-cinnamon-test.sh
+      - name: Compare geometry and warning counts
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path("test-evidence")
+          candidate = json.loads((root/"geometry.json").read_text())
+          upstream = json.loads((root/"upstream/geometry.json").read_text())
+          assert candidate["fixtureDate"] == upstream["fixtureDate"]
+          for name, report, state in [("candidate",candidate,"success"),("upstream",upstream,"idle")]:
+              g = report["states"][state]
+              offset = g["arrow"][0] + g["arrow"][2]/2 - (g["bar"][0] + g["bar"][2]/2)
+              print(name, "arrow_offset_px", offset, "credit", report["rebuiltCredit"])
+          for name, path in [("candidate",root),("upstream",root/"upstream")]:
+              log = (path/"cinnamon.log").read_text()
+              collapse = log.split("WEATHER_TEST_COLLAPSE\n")[-1].split("WEATHER_TEST_COLLAPSED")[0]
+              print(name, "allocation_warnings", log.count("tried to allocate a size"), "collapse_warnings", collapse.count("tried to allocate a size"))
+          PY
       - name: Record evidence in free job logs
         if: always()
         run: |
